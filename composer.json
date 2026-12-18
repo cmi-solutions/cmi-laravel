@@ -1,0 +1,63 @@
+{
+    "name": "cmi-solutions/cmi-laravel",
+    "description": "Laravel package for the CMI payment gateway (Centre Monétique Interbancaire, Morocco): signed payment page, verified callbacks, capture, refund, void and order status.",
+    "type": "library",
+    "license": "MIT",
+    "homepage": "https://github.com/cmi-solutions/cmi-laravel",
+    "support": {
+        "issues": "https://github.com/cmi-solutions/cmi-laravel/issues",
+        "source": "https://github.com/cmi-solutions/cmi-laravel"
+    },
+    "keywords": ["cmi", "payment", "gateway", "morocco", "laravel", "3d-secure", "maroc"],
+    "authors": [
+        {
+            "name": "CMI technical team"
+        }
+    ],
+    "require": {
+        "php": "^8.2",
+        "ext-curl": "*",
+        "ext-mbstring": "*",
+        "illuminate/console": "^12.0 || ^13.0",
+        "illuminate/contracts": "^12.0 || ^13.0",
+        "illuminate/http": "^12.0 || ^13.0",
+        "illuminate/routing": "^12.0 || ^13.0",
+        "illuminate/support": "^12.0 || ^13.0",
+        "psr/log": "^1.1 || ^2.0 || ^3.0"
+    },
+    "require-dev": {
+        "larastan/larastan": "^3.0",
+        "orchestra/testbench": "^10.0 || ^11.0",
+        "phpstan/phpstan": "^2.0",
+        "phpunit/phpunit": "^11.5 || ^12.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "CMI\\": "src/"
+        }
+    },
+    "autoload-dev": {
+        "psr-4": {
+            "CMI\\Tests\\": "tests/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": [
+                "CMI\\Laravel\\CmiServiceProvider"
+            ],
+            "aliases": {
+                "CMI": "CMI\\Laravel\\Facades\\CMI"
+            }
+        }
+    },
+    "scripts": {
+        "test": "phpunit",
+        "analyse": "phpstan analyse --memory-limit=1G"
+    },
+    "config": {
+        "sort-packages": true
+    },
+    "minimum-stability": "stable",
+    "prefer-stable": true
+}
