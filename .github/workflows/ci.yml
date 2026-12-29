@@ -2,13 +2,75 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, preprod, develop]
   pull_request:
+    branches: [main, preprod, develop]
 
 permissions:
   contents: read
 
+# The job names below are the required checks of the branch rulesets (Settings → Rules).
+# Renaming a job, or changing the test matrix, means updating the rulesets too.
 jobs:
+  # Long-lived branches skip the pattern check.
+  # Others: feat/, fix/, chore/, docs/, refactor/, test/, ci/ or release/ + a lower-case description.
+  branch-name:
+    name: Validate Branch Name
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check branch naming convention
+        env:
+          BRANCH: ${{ github.head_ref || github.ref_name }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          if [[ "$BRANCH" =~ ^(main|develop|preprod)$ ]]; then
+            echo "✓ Protected branch '$BRANCH': naming check skipped."
+            exit 0
+          fi
+
+          # Dependabot names its own branches (dependabot/<ecosystem>/<package>-<version>).
+          if [[ "$PR_AUTHOR" == "dependabot[bot]" && "$BRANCH" == dependabot/* ]]; then
+            echo "✓ Dependabot branch '$BRANCH': naming check skipped."
+            exit 0
+          fi
+
+          PATTERN='^(feat|fix|chore|docs|refactor|test|ci|release)/[a-z0-9][a-z0-9-]*$'
+          if [[ ! "$BRANCH" =~ $PATTERN ]]; then
+            echo "::error::Branch name '$BRANCH' does not follow the naming convention <type>/<description>."
+            echo "::error::Allowed types: feat, fix, chore, docs, refactor, test, ci, release. Example: fix/hash-mismatch"
+            exit 1
+          fi
+          echo "✓ Branch name '$BRANCH' is valid."
+
+  # Conventional Commits, with the rules of .github/commitlint.config.mjs.
+  commit-lint:
+    name: Validate Commit Messages
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4
+        with:
+          node-version: '22'
+
+      - name: Install commitlint
+        run: npm install --no-save --no-package-lock --no-audit --no-fund @commitlint/cli@21.3.0 @commitlint/config-conventional@21.3.0
+
+      - name: Check the commit messages
+        env:
+          FROM: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TO: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          LINT="npx --no-install commitlint --config .github/commitlint.config.mjs --verbose"
+          if [[ "$FROM" =~ ^0+$ ]]; then
+            echo "First push of the branch: checking its last commit only."
+            $LINT --last
+          else
+            $LINT --from "$FROM" --to "$TO"
+          fi
+
   tests:
     name: PHP ${{ matrix.php }} / Laravel ${{ matrix.laravel }}
     runs-on: ubuntu-latest
@@ -21,9 +83,9 @@ jobs:
           - php: '8.2'
             laravel: '13'
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
 
-      - uses: shivammathur/setup-php@v2
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: ${{ matrix.php }}
           extensions: curl, mbstring
@@ -37,12 +99,58 @@ jobs:
       - run: vendor/bin/phpunit
 
   analyse:
+    name: Static Analysis
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: shivammathur/setup-php@v2
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: shivammathur/setup-php@c91f2a269170e088f7ac26baf75b2ed61772ce8a # v2
         with:
           php-version: '8.4'
           coverage: none
+      - run: composer validate --strict
       - run: composer update --prefer-dist --no-interaction --no-progress
       - run: vendor/bin/phpstan analyse --no-progress --memory-limit=1G
+
+  # Secret scan of the full git history.
+  secrets:
+    name: Secret Scan (gitleaks)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          fetch-depth: 0
+      - name: Run gitleaks over every commit
+        run: |
+          docker run --rm -v "$PWD:/repo" ghcr.io/gitleaks/gitleaks:v8.24.3 \
+            git /repo --log-opts="--all" --redact --no-banner --exit-code 1
+
+  # develop ← work branches (and Dependabot), preprod ← develop, main ← preprod.
+  merge-policy:
+    name: Enforce Merge Policy
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - name: Check merge direction
+        env:
+          SOURCE: ${{ github.head_ref }}
+          TARGET: ${{ github.base_ref }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+        run: |
+          WORK='^(feat|fix|chore|docs|refactor|test|ci|release)/[a-z0-9][a-z0-9-]*$'
+          case "$TARGET" in
+            develop)
+              [[ "$SOURCE" =~ $WORK ]] && OK=1
+              [[ "$PR_AUTHOR" == "dependabot[bot]" && "$SOURCE" == dependabot/* ]] && OK=1
+              RULE="Only feat/fix/chore/docs/refactor/test/ci/release branches can be merged into 'develop'." ;;
+            preprod)
+              [[ "$SOURCE" == "develop" ]] && OK=1
+              RULE="Only 'develop' can be merged into 'preprod'." ;;
+            main)
+              [[ "$SOURCE" == "preprod" ]] && OK=1
+              RULE="Only 'preprod' can be merged into 'main'." ;;
+          esac
+          if [[ "${OK:-0}" != 1 ]]; then
+            echo "::error::'$SOURCE' cannot be merged into '$TARGET'. $RULE"
+            exit 1
+          fi
+          echo "✓ '$SOURCE' → '$TARGET' is allowed."
